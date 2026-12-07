@@ -1,0 +1,41 @@
+const $=s=>document.querySelector(s);let me=null,bots=[],selectedBots=new Set();
+async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...(opts.body instanceof FormData?{}:{"Content-Type":"application/json"}),...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed");return d}
+function msg(sel,t){$(sel).textContent=t}
+function page(name){document.querySelectorAll(".page").forEach(x=>x.classList.add("hidden"));$("#"+name).classList.remove("hidden");document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x.dataset.page===name));$("#pageTitle").textContent=name[0].toUpperCase()+name.slice(1)}
+function showApp(){ $("#login").classList.add("hidden");$("#app").classList.remove("hidden");$("#who").textContent=me.username;$("#roleTag").textContent=me.role.toUpperCase();document.querySelectorAll(".admin").forEach(x=>x.classList.toggle("hidden",!["admin","reseller"].includes(me.role)));document.querySelectorAll(".admin-only").forEach(x=>x.classList.toggle("hidden",me.role!=="admin"));loadOverview();loadBots();if(["admin","reseller"].includes(me.role))loadAccounts(); }
+async function loadOverview(){try{let d=await api("/api/overview");$("#statBots").textContent=d.bots;$("#statCapacity").textContent=`${d.registered} / 100` ;$("#statAccounts").textContent=d.accounts}catch{}}
+async function loadBots(){try{let d=await api("/api/bots");bots=d.bots;selectedBots=new Set([...selectedBots].filter(id=>bots.some(b=>b.id===id)));$("#botList").innerHTML=bots.map(b=>`<div class="item bot-item"><label class="bot-pick"><input type="checkbox" class="bot-check" value="${esc(b.id)}" ${selectedBots.has(b.id)?"checked":""}><span><b>${esc(b.username)}</b><br><small>ID: ${esc(b.discordId)}</small></span></label><span class="hint">Registered</span></div>`).join("")||'<p class="muted">No bots added yet.</p>';updateSelectedCount();loadOverview()}catch(e){msg("#botMsg",e.message)}}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function loadAccounts(){try{let d=await api("/api/accounts");$("#accountList").innerHTML=d.accounts.map(a=>`<div class="item"><div><b>${esc(a.username)}</b><br><small>${a.role.toUpperCase()} · limit ${a.botLimit}</small></div><span class="hint">${a.disabled?"Disabled":"Active"}</span></div>`).join("")||'<p class="muted">No accounts created yet.</p>'}catch(e){msg("#accountMsg",e.message)}}
+$("#loginForm").onsubmit=async e=>{e.preventDefault();msg("#loginError","");try{let d=await api("/api/login",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});me=d.account;showApp()}catch(x){msg("#loginError",x.message)}};
+$("#logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch{}location.reload()};
+document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>{page(b.dataset.page);if(b.dataset.page==="bots")loadBots();if(b.dataset.page==="music"){loadBots();loadAudio()}if(b.dataset.page==="accounts")loadAccounts();if(b.dataset.page==="logs")loadLogs()});
+$("#botForm").onsubmit=async e=>{e.preventDefault();try{await api("/api/bots",{method:"POST",body:JSON.stringify({token:new FormData(e.target).get("token")})});e.target.reset();msg("#botMsg","Bot added securely.");loadBots()}catch(x){msg("#botMsg",x.message)}};
+$("#accountForm").onsubmit=async e=>{e.preventDefault();try{await api("/api/accounts",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});e.target.reset();msg("#accountMsg","Account created.");loadAccounts()}catch(x){msg("#accountMsg",x.message)}};
+$("#audioForm").onsubmit=async e=>{e.preventDefault();try{let d=await api("/api/upload",{method:"POST",body:new FormData(e.target)});msg("#audioMsg",`Uploaded: ${d.file.name}`);e.target.reset();loadAudio()}catch(x){msg("#audioMsg",x.message)}};
+$("#loadGuilds").onclick=async()=>{try{let d=await api(`/api/bots/${$("#serverBot").value}/guilds`);$("#guildSelect").innerHTML=d.guilds.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join("")||'<option>No servers available</option>'}catch(e){alert(e.message)}};
+$("#loadChannels").onclick=async()=>{try{let d=await api(`/api/bots/${$("#serverBot").value}/guilds/${$("#guildSelect").value}/channels`);$("#channelList").innerHTML=d.channels.map(c=>`<div class="item"><span>${esc(c.name)}</span><small>${c.type===2||c.type===13?"VOICE":"TEXT"} · ${c.id}</small></div>`).join("")}catch(e){alert(e.message)}};
+$("#sendAnnouncement").onclick=async()=>{try{await api(`/api/bots/${$("#announceBot").value}/announce`,{method:"POST",body:JSON.stringify({channelId:$("#announceChannel").value,message:$("#announceText").value})});msg("#announceMsg","One announcement sent.")}catch(e){msg("#announceMsg",e.message)}};
+function syncBotSelectors(){
+  const chosen=bots.filter(b=>selectedBots.has(b.id));
+  const source=chosen.length?chosen:bots;
+  ["serverBot","announceBot","musicBot"].forEach(id=>{
+    const el=$("#"+id); if(!el)return;
+    const previous=el.value;
+    el.innerHTML=source.map(b=>`<option value="${esc(b.id)}">${esc(b.username)}</option>`).join("")||'<option value="">No bots available</option>';
+    if(source.some(b=>b.id===previous))el.value=previous;
+  });
+  const note=$("#vcSelectionHint");
+  if(note)note.textContent=chosen.length?`${chosen.length} selected bot(s) available here. Choose one bot for each individual voice action.`:"No bots selected in Bot Manager — showing all your bots. Select bots there to narrow this list.";
+}
+function updateSelectedCount(){const n=selectedBots.size;const el=$("#selectedCount");if(el)el.textContent=`${n} selected`;syncBotSelectors();}
+$("#botList").addEventListener("change",e=>{if(e.target.classList.contains("bot-check")){if(e.target.checked)selectedBots.add(e.target.value);else selectedBots.delete(e.target.value);updateSelectedCount();}});
+$("#selectAllBots").onclick=()=>{bots.forEach(b=>selectedBots.add(b.id));loadBots()};
+$("#clearBotSelection").onclick=()=>{selectedBots.clear();loadBots()};
+$("#saveStatus").onclick=async()=>{try{if(!selectedBots.size)throw Error("Select at least one bot beside its name in Bot Manager.");const d=await api("/api/bots/status/bulk",{method:"POST",body:JSON.stringify({botIds:[...selectedBots],text:$("#statusText").value})});msg("#statusMsg",`Status updated for ${d.updated} selected bot(s).`)}catch(e){msg("#statusMsg",e.message)}};
+async function loadLogs(){try{let d=await api("/api/logs");$("#logList").innerHTML=d.logs.map(l=>`<div class="item"><span>${esc(l.actor)} — ${esc(l.action)}</span><small>${new Date(l.at).toLocaleString()}</small></div>`).join("")||'<p class="muted">No activity yet.</p>'}catch(e){msg("#logList",e.message)}}
+(async()=>{try{let d=await api("/api/me");me=d.account;showApp()}catch{}})();
+
+async function loadAudio(){try{let d=await api("/api/audio");$("#audioSelect").innerHTML=d.files.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join("")||'<option value="">Upload an audio file first</option>'}catch(e){msg("#playMsg",e.message)}}
+async function voiceAction(action){try{let bot=$("#musicBot").value;if(action==="connect"){let d=await api(`/api/bots/${bot}/voice/connect`,{method:"POST",body:JSON.stringify({guildId:$("#musicGuild").value,channelId:$("#musicChannel").value})});msg("#playMsg",`Connected to ${d.channel}.`)}else if(action==="play"){let d=await api(`/api/bots/${bot}/voice/play`,{method:"POST",body:JSON.stringify({fileId:$("#audioSelect").value})});msg("#playMsg",`Playing: ${d.playing}`)}else if(action==="disconnect"){await api(`/api/bots/${bot}/voice/disconnect`,{method:"POST",body:"{}"});msg("#playMsg","Disconnected.")}else{await api(`/api/bots/${bot}/voice/control`,{method:"POST",body:JSON.stringify({action})});msg("#playMsg",action[0].toUpperCase()+action.slice(1)+" command sent.")}}catch(e){msg("#playMsg",e.message)}}
+$("#connectVoice").onclick=()=>voiceAction("connect");$("#playAudio").onclick=()=>voiceAction("play");$("#pauseAudio").onclick=()=>voiceAction("pause");$("#resumeAudio").onclick=()=>voiceAction("resume");$("#stopAudio").onclick=()=>voiceAction("stop");$("#disconnectVoice").onclick=()=>voiceAction("disconnect");
